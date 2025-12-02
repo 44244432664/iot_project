@@ -22,6 +22,9 @@ void startAP();
 void setupServer();
 void connectToWiFi();
 
+void handleCredentialChange(String newSSID, String newPassword);
+void restartAPWithNewCredentials(String newSSID, String newPassword);
+
 void main_server_task(void *pvParameters);
 
 #endif

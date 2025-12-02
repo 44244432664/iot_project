@@ -3,9 +3,10 @@
 #include <Arduino.h>
 #include "LiquidCrystal_I2C.h"
 #include "DHT20.h"
+// #include "BH1750.h"
 #include "global.h"
 
 void temp_humi_monitor(void *pvParameters);
-
+void lcd_display(void *pvParameters);
 
 #endif

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+    <html lang="vi">
+    <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+      <title>ESP32 Dashboard</title>
+      <style>
+        body {
+          font-family: "Segoe UI", Arial, sans-serif;
+          background: #f2f3f5;
+          color: #333;
+          text-align: center;
+          margin: 0;
+          min-height: 100vh;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 20px;
+        }
+        .logo {
+          width: 220px;
+          height: 90px;
+          border-radius: 20px;
+          box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+          margin-bottom: 15px;
+          background: #f2f3f5;
+          object-fit: contain;
+          padding: 10px 15px;
+        }
+        .container {
+          background: linear-gradient(135deg, #1e90ff, #00bfff);
+          padding: 25px 30px;
+          border-radius: 16px;
+          box-shadow: 0 4px 25px rgba(0,0,0,0.15);
+          width: 100%;
+          max-width: 980px;
+          color: #fff;
+          backdrop-filter: blur(6px);
+        }
+        h1 { font-size: 1.6em; margin: 8px 0 18px; }
+        .top-controls { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-bottom:12px; }
+        button {
+          background: #00ffcc;
+          color: #000;
+          font-weight: bold;
+          border: none;
+          border-radius: 20px;
+          padding: 8px 14px;
+          cursor: pointer;
+          transition: all 0.18s;
+          font-size: 0.95em;
+        }
+        button:hover { transform: scale(1.03); }
+        #settings { background:#f2f3f5; color:#007bff; font-weight:bold; }
+        .gauges-container {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 18px;
+          justify-content: center;
+          margin-top: 12px;
+        }
+        .gauge-card {
+          background: white;
+          border-radius: 12px;
+          box-shadow: 0 6px 16px rgba(0,0,0,0.08);
+          padding: 18px;
+          text-align: center;
+          width: 300px;
+          transition: transform .18s ease;
+        }
+        .gauge-card:hover { transform: translateY(-6px); }
+        .gauge-title { font-weight:700; margin-bottom:8px; color:#333; }
+        canvas.gauge {
+          width: 260px;
+          height: 140px; /* semicircle */
+          display:block;
+          margin: 0 auto 6px;
+        }
+        .gauge-value { font-size: 1.1em; font-weight:700; color:#333; }
+        .sensors-inline { display:flex; gap:12px; justify-content:center; margin-top:12px; flex-wrap:wrap;}
+        .sensor { background: rgba(255,255,255,0.06); padding:6px 10px; border-radius:10px; color:#eafbf6; font-weight:600; }
+        @media (max-width:760px){
+          .container { padding:18px; }
+          .gauge-card { width: 90%; max-width:340px; }
+        }
+      </style>
+    </head>
+    <body>
+
+
+      <img src="data/mobius.png" alt="Logo" class="logo" />
+
+      <div class="container">
+        <h1>📊 ESP32 Dashboard</h1>
+
+        <div class="top-controls">
+          <button onclick='toggleLED(1)'>💡 LED: <span id="l1">ON</span></button>
+          <button onclick='toggleLED(2)'>💡 NeoPixel: <span id="l2">ON</span></button>
+          <button id="settings" onclick="window.location='/settings'">⚙️ Cài đặt Wifi</button>
+        </div>
+
+        <div class="gauges-container">
+          <div class="gauge-card">
+            <div class="gauge-title">🌡️ Nhiệt độ</div>
+            <canvas id="gauge_temp" class="gauge"></canvas>
+            <div class="gauge-value"><span id="temp">--</span> &deg;C</div>
+          </div>
+
+          <div class="gauge-card">
+            <div class="gauge-title">💧 Độ ẩm</div>
+            <canvas id="gauge_humi" class="gauge"></canvas>
+            <div class="gauge-value"><span id="hum">--</span> %</div>
+          </div>
+
+          <div class="gauge-card">
+            <div class="gauge-title">🌞 Ánh sáng</div>
+            <canvas id="gauge_light" class="gauge"></canvas>
+            <div class="gauge-value"><span id="light">--</span> lx</div>
+          </div>
+        </div>
+
+        <div class="sensors-inline" style="margin-top:14px;">
+          <div class="sensor">Cập nhật mỗi 3s</div>
+          <div class="sensor">ESP32</div>
+        </div>
+      </div>
+
+      <script>
+        // // Utility: draw semi-circle gauge on a canvas element
+
+        // drawGauge: semicircle gauge that supports any numeric range (negative OK),
+        // tick labels, configurable decimals, color or gradient, and safe clamping.
+        function drawGauge(canvas, value, opts = {}) {
+          // defaults
+          const opt = {
+            min: 0,
+            max: 100,
+            ticks: 6,
+            color: '#00bfff',
+            gradient: null,      // e.g. [{pos:0, color:'#0f0'}, {pos:0.5, color:'#ff0'}, {pos:1, color:'#f00'}]
+            unit: '',
+            labelPrefix: '',
+            decimals: (Number.isInteger(opts && opts.decimals) ? opts.decimals : 0),
+            startAngle: Math.PI, // semicircle: 180°
+            endAngle: 0,         // 0°
+            tickFont: '11px sans-serif',
+            valueFont: 'bold 14px sans-serif',
+            needleColor: '#222',
+            bgArcColor: '#eee',
+            ringWidth: 12,
+            tickLength: 12,
+            tickWidth: 1.5,
+            ...opts
+          };
+
+          // device pixel ratio
+          const dpr = window.devicePixelRatio || 1;
+          const w = canvas.clientWidth;
+          const h = canvas.clientHeight;
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+          const ctx = canvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // scale once
+          ctx.clearRect(0, 0, w, h);
+
+          const cx = w / 2;
+          const cy = h * 0.98; // center below to make semicircle
+          const radius = Math.min(w * 0.42, h * 1.6);
+
+          const startAngle = opt.startAngle;
+          const endAngle = opt.endAngle;
+
+          // clamp and compute ratio safely
+          const min = Number(opt.min);
+          const max = Number(opt.max);
+          const safeRange = (max === min) ? 1 : (max - min);
+          let rawValue = Number(value);
+          if (!isFinite(rawValue)) rawValue = min;
+          const ratio = Math.min(Math.max((rawValue - min) / safeRange, 0), 1);
+          const angle = startAngle + (endAngle - startAngle) * ratio;
+
+          // background arc
+          ctx.lineWidth = opt.ringWidth;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = opt.bgArcColor;
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, startAngle, endAngle, false);
+          ctx.stroke();
+
+          // colored arc (support gradient or solid color)
+          ctx.lineWidth = opt.ringWidth;
+          ctx.lineCap = 'round';
+          if (Array.isArray(opt.gradient) && opt.gradient.length > 0) {
+            // create arc gradient along circumference (approximate using linear gradient across bounding box)
+            const g = ctx.createLinearGradient(cx - radius, cy, cx + radius, cy);
+            opt.gradient.forEach(item => g.addColorStop(Math.min(Math.max(item.pos, 0), 1), item.color));
+            ctx.strokeStyle = g;
+          } else {
+            ctx.strokeStyle = opt.color;
+          }
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, startAngle, angle, false);
+          ctx.stroke();
+
+          // ticks + tick labels
+          const ticks = Math.max(1, Math.floor(opt.ticks));
+          ctx.lineWidth = opt.tickWidth;
+          ctx.strokeStyle = '#999';
+          ctx.fillStyle = '#666';
+          ctx.font = opt.tickFont;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (let i = 0; i <= ticks; i++) {
+            const tRatio = i / ticks;
+            const a = startAngle + (endAngle - startAngle) * tRatio;
+            const inner = radius - opt.ringWidth/2 - opt.tickLength;
+            const outer = radius - opt.ringWidth/2 + 3;
+            const ix = cx + Math.cos(a) * inner;
+            const iy = cy + Math.sin(a) * inner;
+            const ox = cx + Math.cos(a) * outer;
+            const oy = cy + Math.sin(a) * outer;
+            ctx.beginPath();
+            ctx.moveTo(ix, iy);
+            ctx.lineTo(ox, oy);
+            ctx.stroke();
+
+            // numeric label near the inner tick
+            const tickValue = min + (max - min) * tRatio;
+            const label = (opt.decimals > 0) ? tickValue.toFixed(opt.decimals) : Math.round(tickValue).toString();
+            const lx = cx + Math.cos(a) * (inner - 16);
+            const ly = cy + Math.sin(a) * (inner - 16);
+            ctx.fillText(label, lx, ly);
+          }
+
+          // needle
+          ctx.save();
+          ctx.translate(cx, cy);
+          // rotation: make startAngle map to -PI so needle draws correctly; simpler to rotate to angle and draw upwards
+          // ctx.rotate((-angle + Math.PI/2)); // rotate so that angle 0 = upward; adjusted by geometry
+          ctx.rotate((value-min)*Math.PI/(max-min)-Math.PI/2);
+          // draw needle as triangle
+          ctx.fillStyle = opt.needleColor;
+          ctx.beginPath();
+          ctx.moveTo(-4, 10);
+          ctx.lineTo(0, -radius + 10);
+          ctx.lineTo(4, 10);
+          ctx.closePath();
+          ctx.fill();
+          // pivot
+          ctx.beginPath();
+          ctx.fillStyle = '#444';
+          ctx.arc(0, 10, 6, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.restore();
+
+          // center label / value text
+          ctx.fillStyle = '#222';
+          ctx.font = opt.valueFont;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const displayValue = (isFinite(rawValue)) ? rawValue.toFixed(opt.decimals) : '--';
+          ctx.fillText(opt.labelPrefix + displayValue + (opt.unit || ''), cx, cy - radius * 0.35);
+
+          // min/max on left/right (optional – keep but format)
+          ctx.fillStyle = '#666';
+          ctx.font = opt.tickFont;
+          ctx.textAlign = 'left';
+          ctx.fillText((opt.decimals > 0) ? min.toFixed(opt.decimals) : String(Math.round(min)), cx - radius + 8, cy + 6);
+          ctx.textAlign = 'right';
+          ctx.fillText((opt.decimals > 0) ? max.toFixed(opt.decimals) : String(Math.round(max)), cx + radius - 8, cy + 6);
+        }
+
+
+        // create gauge elements & options
+        const gaugeTemp = document.getElementById('gauge_temp');
+        const gaugeHumi = document.getElementById('gauge_humi');
+        const gaugeLight = document.getElementById('gauge_light');
+
+        const optsTemp = { min: -10, max: 60, unit: '°C', color: '#ff6b6b', ticks: 7 };
+        const optsHumi = { min: 0, max: 100, unit: '%', color: '#4db6ac', ticks: 5 };
+        const optsLight = { min: 0, max: 2000, unit: ' lx', color: '#ffd166', ticks: 8 };
+
+        // initial draw with placeholders
+        // drawGauge(gaugeTemp, 0, optsTemp);
+        // drawGauge(gaugeHumi, 0, optsHumi);
+        // drawGauge(gaugeLight, 0, optsLight);
+
+        drawGauge(gaugeTemp, 23.4, {min:-10, max:60, ticks:7, color:'#ff6b6b', unit:' °C', decimals:1});
+        drawGauge(gaugeHumi, 58,    {min:0,   max:100, ticks:5, color:'#4db6ac', unit:' %', decimals:0});
+        drawGauge(gaugeLight, 320,  {min:0,   max:2000,ticks:8, color:'#ffd166', unit:' lx', decimals:0});
+
+
+        function updateGaugesFromData(d){
+          // ensure numbers
+          const t = (typeof d.temp === 'number') ? d.temp : Number(d.temp);
+          const h = (typeof d.hum === 'number') ? d.hum : Number(d.hum);
+          const l = (typeof d.light === 'number') ? d.light : Number(d.light);
+
+          // update text fields
+          document.getElementById('temp').innerText = isFinite(t) ? t.toFixed(1) : '--';
+          document.getElementById('hum').innerText = isFinite(h) ? h.toFixed(1) : '--';
+          document.getElementById('light').innerText = isFinite(l) ? l.toFixed(0) : '--';
+
+          // redraw gauges
+          // drawGauge(gaugeTemp, isFinite(t) ? t : optsTemp.min, optsTemp);
+          // drawGauge(gaugeHumi, isFinite(h) ? h : optsHumi.min, optsHumi);
+          // drawGauge(gaugeLight, isFinite(l) ? l : optsLight.min, optsLight);
+
+          drawGauge(gaugeTemp, isFinite(t) ? t : -10, {min:-10, max:60, ticks:7, color:'#ff6b6b', unit:' °C', decimals:1});
+          drawGauge(gaugeHumi, isFinite(h) ? h : 0, {min:0,   max:100, ticks:5, color:'#4db6ac', unit:' %', decimals:1});
+          drawGauge(gaugeLight, isFinite(l) ? l : 0, {min:0,   max:2000,ticks:8, color:'#ffd166', unit:' lx', decimals:0});
+
+        }
+
+        // Toggle LED function (keeps original behaviour)
+        function toggleLED(id) {
+          fetch('/toggle?led='+id)
+            .then(response=>response.json())
+            .then(json=>{
+              if (json.led1 !== undefined) document.getElementById('l1').innerText=json.led1;
+              if (json.led2 !== undefined) document.getElementById('l2').innerText=json.led2;
+            })
+            .catch(err => console.warn('LED toggle failed', err));
+        }
+
+        // Polling sensors every 3s (keeps original endpoint)
+        async function pollSensors(){
+          try {
+            const res = await fetch('/sensors', {cache:'no-store'});
+            if (!res.ok) throw new Error('Network');
+            const d = await res.json();
+            // expected shape: {temp:..., hum:..., light:...}
+            updateGaugesFromData(d);
+          } catch (e) {
+            console.warn('Poll failed', e);
+          }
+        }
+
+        // start polling
+        pollSensors();
+        setInterval(pollSensors, 3000);
+
+        // make canvases responsive to resize
+        let resizeTimer;
+        window.addEventListener('resize', ()=>{
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(()=> {
+            // redraw using current displayed values
+            updateGaugesFromData({
+              temp: Number(document.getElementById('temp').innerText) || optsTemp.min,
+              hum:  Number(document.getElementById('hum').innerText) || optsHumi.min,
+              light: Number(document.getElementById('light').innerText) || optsLight.min
+            });
+          }, 120);
+        });
+      </script>
+    </body>
+    </html>
